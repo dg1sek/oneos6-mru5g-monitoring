@@ -10,8 +10,8 @@ services:
     # Compose does not recreate the container when only the inline configs below change:
     # raise this number with every such change.
     labels:
-      config-revision: "3"
-    mem_limit: 128m
+      config-revision: "6"
+    mem_limit: 256m
     command:
       - -storageDataPath=/storage
       - -retentionPeriod=${VM_RETENTION:-30d}
@@ -21,7 +21,8 @@ services:
       - -httpAuth.username=${VM_USER:-}
       - -httpAuth.password=${VM_PASSWORD:-}
       - -memory.allowedBytes=48MB
-      - -selfScrapeInterval=30s
+      # Cached query results are not worth the memory on this router.
+      - -search.disableCache=true
       - -promscrape.config=/etc/vm/scrape.yml
       - -vmui.customDashboardsPath=/etc/vm/dashboards
     configs:
@@ -66,6 +67,16 @@ configs:
             - source_labels: [__name__]
               regex: "mru_thermal_mitigation_state"
               action: drop
+        # Only a few of VictoriaMetrics' own metrics: storing all of them (about 1300 series)
+        # filled its caches and got the container killed at its memory limit.
+        # Not collected when authentication is enabled.
+        - job_name: victoria-metrics
+          static_configs:
+            - targets: ["${VM_LISTEN_ADDR:-192.168.164.1}:8428"]
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: "process_resident_memory(_anon)?_bytes|vm_data_size_bytes|vm_rows|vm_free_disk_space_bytes|vm_new_timeseries_created_total"
+              action: keep
 
   mru_dashboard:
     content: |
@@ -92,54 +103,6 @@ configs:
                   "increase(wan_transmit_bytes_total[24h]) / 1000000000"
                 ],
                 "alias": ["Download", "Upload"]
-              }
-            ]
-          },
-          {
-            "title": "Power and temperature",
-            "panels": [
-              {
-                "title": "ONE641 power consumption (W)",
-                "width": 8,
-                "expr": ["node_hwmon_power_watt"],
-                "alias": ["Input power"]
-              },
-              {
-                "title": "ONE641 energy, last 24 h (Wh)",
-                "width": 4,
-                "expr": ["sum_over_time(node_hwmon_power_watt[24h]) * 30 / 3600"],
-                "alias": ["Energy"]
-              },
-              {
-                "title": "MRU-5G temperature (C)",
-                "width": 6,
-                "expr": [
-                  "max(mru_temperature_celsius)",
-                  "avg(mru_temperature_celsius)"
-                ],
-                "alias": ["Hottest sensor", "Average"]
-              },
-              {
-                "title": "ONE641 temperature (C)",
-                "width": 6,
-                "expr": [
-                  "max(node_thermal_zone_temp)",
-                  "max(node_hwmon_temp_celsius * on(chip) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"mt7915.*\"})",
-                  "max(node_hwmon_temp_celsius * on(chip) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"f212a200.*\"})"
-                ],
-                "alias": ["Processor (hottest zone)", "Wi-Fi (hottest)", "Ethernet PHY (hottest)"]
-              },
-              {
-                "title": "ONE641 input voltage (V)",
-                "width": 6,
-                "expr": ["node_hwmon_in_volts{sensor=\"in1\"}"],
-                "alias": ["Input voltage"]
-              },
-              {
-                "title": "ONE641 input current (A)",
-                "width": 6,
-                "expr": ["node_hwmon_curr_amps"],
-                "alias": ["Input current"]
               }
             ]
           },
@@ -202,23 +165,20 @@ configs:
             ]
           },
           {
-            "title": "Temperatures per sensor",
+            "title": "MRU-5G temperature",
             "panels": [
               {
-                "title": "ONE641 processor temperatures (C)",
+                "title": "MRU-5G temperature (C)",
                 "width": 6,
-                "expr": ["node_thermal_zone_temp"],
-                "alias": ["{{type}}"]
-              },
-              {
-                "title": "ONE641 Wi-Fi and Ethernet temperatures (C)",
-                "width": 6,
-                "expr": ["node_hwmon_temp_celsius * on(chip) group_left(chip_name) node_hwmon_chip_names"],
-                "alias": ["{{chip_name}}"]
+                "expr": [
+                  "max(mru_temperature_celsius)",
+                  "avg(mru_temperature_celsius)"
+                ],
+                "alias": ["Hottest sensor", "Average"]
               },
               {
                 "title": "MRU-5G temperatures (C)",
-                "width": 12,
+                "width": 6,
                 "expr": ["mru_temperature_celsius"],
                 "alias": ["{{sensor}}"]
               }
@@ -232,6 +192,62 @@ configs:
       {
         "title": "ONE641 router",
         "rows": [
+          {
+            "title": "Power",
+            "panels": [
+              {
+                "title": "ONE641 power consumption (W)",
+                "width": 8,
+                "expr": ["node_hwmon_power_watt"],
+                "alias": ["Input power"]
+              },
+              {
+                "title": "ONE641 energy, last 24 h (Wh)",
+                "width": 4,
+                "expr": ["sum_over_time(node_hwmon_power_watt[24h]) * 30 / 3600"],
+                "alias": ["Energy"]
+              },
+              {
+                "title": "ONE641 input voltage (V)",
+                "width": 6,
+                "expr": ["node_hwmon_in_volts{sensor=\"in1\"}"],
+                "alias": ["Input voltage"]
+              },
+              {
+                "title": "ONE641 input current (A)",
+                "width": 6,
+                "expr": ["node_hwmon_curr_amps"],
+                "alias": ["Input current"]
+              }
+            ]
+          },
+          {
+            "title": "Temperatures",
+            "panels": [
+              {
+                "title": "ONE641 temperature (C)",
+                "width": 12,
+                "expr": [
+                  "max(node_thermal_zone_temp)",
+                  "max(node_hwmon_temp_celsius * on(chip) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"mt7915.*\"})",
+                  "max(node_hwmon_temp_celsius * on(chip) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"f212a200.*\"})"
+                ],
+                "alias": ["Processor (hottest zone)", "Wi-Fi (hottest)", "Ethernet PHY (hottest)"]
+              },
+              {
+                "title": "ONE641 processor temperatures (C)",
+                "width": 6,
+                "expr": ["node_thermal_zone_temp"],
+                "alias": ["{{type}}"]
+              },
+              {
+                "title": "ONE641 Wi-Fi and Ethernet temperatures (C)",
+                "width": 6,
+                "expr": ["node_hwmon_temp_celsius * on(chip) group_left(chip_name) node_hwmon_chip_names"],
+                "alias": ["{{chip_name}}"]
+              }
+            ]
+          },
           {
             "title": "System",
             "panels": [
