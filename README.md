@@ -10,14 +10,12 @@ on the router that are deployed through [nuvla.io](https://nuvla.io).
 |---|---|---|---|
 | collector | `nuvla/collector.yml` | Per-band radio values, modem temperatures, WAN counters | `127.0.0.1:9877` |
 | VictoriaMetrics | `nuvla/victoriametrics.yml` | Storage and dashboards | LAN address, 8428 |
-| Portainer (optional) | `nuvla/portainer.yml` | Manage containers without Nuvla | LAN address, 9443 |
 
 VictoriaMetrics also scrapes a Prometheus `node_exporter` on port 9100, which is not part of
 this repository.
 
 The router needs the FlexEdge/container feature, a NuvlaEdge and an ARM64 CPU.
-The LAN address defaults to `192.168.164.1`; set `VM_LISTEN_ADDR` and `PORTAINER_LISTEN_ADDR`
-to yours.
+The LAN address defaults to `192.168.164.1`; set `VM_LISTEN_ADDR` to yours.
 
 ## Setup
 
