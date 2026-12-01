@@ -21,14 +21,12 @@ to yours.
 
 ## Setup
 
-1. In the GitHub repository, add the Actions secrets `DOCKERHUB_USERNAME` and
-   `DOCKERHUB_TOKEN` (a Docker Hub access token with write permission). Push a tag such as
-   `v0.1.0`; GitHub Actions tests the collector and publishes
-   `dg1sek/dg1sek:mru5g-collector-<version>` for `linux/arm64` on Docker Hub. For a private
-   Docker Hub repository, add registry credentials to the app in Nuvla.
-2. In Nuvla, create one Docker application per compose file and deploy them.
-3. Copy the public key printed in the `mru5g-collector` log.
-4. On the router, create an **administrator** user with a strong password and authorize the key
+The collector image is ready on Docker Hub (`nuvla/collector.yml` refers to it), so there is
+nothing to build.
+
+1. In Nuvla, create one Docker application per compose file and deploy them.
+2. Copy the public key printed in the `mru5g-collector` log.
+3. On the router, create an **administrator** user with a strong password and authorize the key
    (replace `YourPasswordHere` and the key line):
 
        configure terminal
@@ -46,7 +44,7 @@ to yours.
    configuration. Do not delete the password file to switch between the two. If
    `user single-admin-user` is configured, only one administrator is possible: adding another can
    be rejected or remove the existing one.
-5. Restart the collector (otherwise it retries with a growing delay, up to 10 minutes).
+4. Restart the collector (otherwise it retries with a growing delay, up to 10 minutes).
 
 ### Why an administrator
 
@@ -60,6 +58,10 @@ also log in with its password. Consider this before using the setup outside a la
 account when it is no longer needed.
 
 ## Dashboards
+
+Router power, voltage, current and temperatures come from `node_exporter` (on the ONE641 the
+power sensor is an INA219). After changing only the inline configs in
+`nuvla/victoriametrics.yml`, raise the `config-revision` label, or Compose keeps the old container.
 
     http://<router>:8428/vmui/#/dashboards?g0.range_input=30m&g0.relative_time=last_30_minutes&g0.step_input=30s
 
@@ -77,7 +79,7 @@ one NETCONF session (SSH subsystem `netconf`, port 830) and sends one read-only 
 | Subtree | Content used |
 |---|---|
 | `network` | Operator, technology, per-band and per-antenna signal values |
-| `status` | Modem temperatures, thermal mitigation |
+| `status` | Modem temperatures (thermal mitigation levels are served but not stored) |
 | `context` | WAN bytes, packets, errors, connection state and uptime |
 
 The WAN counters are those of the cellular data context; they restart when the connection does.
@@ -97,3 +99,16 @@ NETCONF must be enabled on the router (`netconf-server`, `enable`, `transport ss
 Tests:
 
     cd collector && python3 -m unittest -v test_collector
+
+## Releasing an image (maintainers and forks)
+
+Not needed to use the published image. GitHub Actions runs the tests on pushes to `main` and on
+pull requests. It builds and publishes the `linux/arm64` image **only for tags** `v*`:
+
+1. Push a tag such as `v0.2.0`; it is published as `dg1sek/dg1sek:mru5g-collector-0.2.0`.
+2. Change the image tag in `nuvla/collector.yml`, then update the app and its deployment in
+   Nuvla. Neither is updated automatically.
+
+The workflow needs the Actions secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a Docker Hub
+access token with write permission). A fork needs its own secrets and its own image name in
+`.github/workflows/image.yml` and `nuvla/collector.yml`.
