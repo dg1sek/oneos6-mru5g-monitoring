@@ -28,20 +28,36 @@ to yours.
    Docker Hub repository, add registry credentials to the app in Nuvla.
 2. In Nuvla, create one Docker application per compose file and deploy them.
 3. Copy the public key printed in the `mru5g-collector` log.
-4. On the router, create a user with a strong password and authorize the key:
+4. On the router, create an **administrator** user with a strong password and authorize the key
+   (replace `YourPasswordHere` and the key line):
 
        configure terminal
-       username mrucollector password <password> user
+       user add mrucollector YourPasswordHere administrator
        ip ssh authorized-key mrucollector key "<public key line>"
        end
-       write mem
        show ip ssh
 
    `show ip ssh` must list the key. If the inline form does not persist, copy the key to a file
    under `/security/ssh/` and authorize that file instead.
+
+   `user add` is for routers that keep CLI users in the password file. If the router keeps them in
+   the running configuration, use
+   `username mrucollector password YourPasswordHere administrator encrypted 0 type 2` and save the
+   configuration. Do not delete the password file to switch between the two. If
+   `user single-admin-user` is configured, only one administrator is possible: adding another can
+   be rejected or remove the existing one.
 5. Restart the collector (otherwise it retries with a growing delay, up to 10 minutes).
 
-Whether privilege level `user` may read this data over NETCONF has not been verified.
+### Why an administrator
+
+NETCONF operations such as `get` are only allowed for privilege level 15 (OneOS6 Data Book,
+section 2.8.1). With level `user` the login works but the request fails with `access-denied`.
+
+This means that **whoever obtains the collector's private key has full control of the router**.
+The key is in the Docker volume of the deployment, so it is exposed to anyone who controls Docker
+on the router, and to whoever can publish or deploy the image that runs with it. The account can
+also log in with its password. Consider this before using the setup outside a lab; remove the
+account when it is no longer needed.
 
 ## Dashboards
 
