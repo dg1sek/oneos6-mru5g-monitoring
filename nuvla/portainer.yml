@@ -1,0 +1,27 @@
+# Portainer CE (LTS) for the ONE641 (ARM64), deployed through Nuvla as its own app,
+# so stopping other deployments leaves it running.
+# Portainer controls the Docker socket: treat access to it as root access to Docker.
+
+services:
+  portainer:
+    image: portainer/portainer-ce:2.45.4
+    container_name: portainer
+    network_mode: host
+    restart: unless-stopped
+    mem_limit: 128m
+    command:
+      # HTTPS on the LAN address only; no plain HTTP; Edge tunnel kept local.
+      - --bind-https=${PORTAINER_LISTEN_ADDR:-192.168.164.1}:9443
+      - --http-disabled
+      - --tunnel-addr=127.0.0.1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer_data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: 1m
+        max-file: "2"
+
+volumes:
+  portainer_data:

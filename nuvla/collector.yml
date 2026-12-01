@@ -1,0 +1,28 @@
+# MRU-5G and WAN traffic collector for OneOS6 routers (ARM64), deployed through Nuvla.
+# The container creates its own SSH key; the public key is printed in its log and
+# has to be authorized on the router for ROUTER_USER.
+
+services:
+  collector:
+    image: dg1sek/dg1sek:mru5g-collector-0.1.0
+    container_name: mru5g-collector
+    network_mode: host
+    restart: unless-stopped
+    mem_limit: 64m
+    environment:
+      ROUTER_USER: ${ROUTER_USER:-mrucollector}
+      ROUTER_HOST: 127.0.0.1
+      NETCONF_PORT: ${NETCONF_PORT:-830}
+      CONTROLLER: ${CONTROLLER:-0}
+      INTERVAL: ${INTERVAL:-30}
+      LISTEN: 127.0.0.1:9877
+    volumes:
+      - collector_keys:/keys
+    logging:
+      driver: json-file
+      options:
+        max-size: 1m
+        max-file: "2"
+
+volumes:
+  collector_keys:

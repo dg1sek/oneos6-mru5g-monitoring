@@ -1,0 +1,175 @@
+"""Parser and session tests. Run: python3 -m unittest -v test_collector"""
+
+import sys
+import textwrap
+import unittest
+import xml.etree.ElementTree as ET
+
+import collector
+
+NS = "http://oneaccess-net.com/oneos/infrastructure"
+
+
+def band(type_, rat, name, pci, earfcn, bandwidth, rsrp, sinr, state):
+    return (f"<Band_list><type>{type_}</type><RAT>{rat}</RAT><band>{name}</band>"
+            f"<pci>{pci}</pci><earfcn>{earfcn}</earfcn><dlBw>{bandwidth}</dlBw>"
+            f"<txPower>-4.0</txPower><RSSI>-40.0</RSSI><RSRQ>-11.0</RSRQ>"
+            f"<RSRP>{rsrp}</RSRP><SINR>{sinr}</SINR><CQI>12</CQI>"
+            f"<SCS>&lt;n/a>\n</SCS><state>{state}</state></Band_list>")
+
+
+def antenna(name, rsrp):
+    return (f"<RxLevel_list><antenna>{name}</antenna><RSRP>{rsrp}</RSRP>"
+            "<RSRQ>0.0</RSRQ><SINR>0.0</SINR><mode>5g</mode></RxLevel_list>")
+
+
+REPLY = f"""<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1">
+<data><cellular-ru xmlns="{NS}/outdoor5g">
+<network xmlns="{NS}/cellular-ru-network"><networkList><ctrlId>0</ctrlId>
+<currentOperator>Example Net</currentOperator><roaming>Home</roaming>
+<RSSI>-40.0</RSSI><RSRQ>-11.0</RSRQ><RSRP>-75.0</RSRP><SNR>6.0</SNR>
+<RAT>5g-nsa</RAT><PSAS>attached</PSAS><PLMN>00101</PLMN>
+<serviceOption>5G NR NSA</serviceOption>
+{band("P", "4g", "B3", 481, 1300, 20, -75.0, 6.0, "Registered on home network")}
+{band("S", "4g", "B7", 30, 3000, 20, -82.0, 254.0, "Configuration deactivated")}
+{band("S", "5g", "N78", 373, 650400, 90, -78.0, 1.0, "Configuration activated")}
+{band("S", "5g", "N28", 898, 153630, 10, -61.0, -32768.0, "Configuration deactivated")}
+{antenna("prx", -74.0)}{antenna("rx2", 0.0)}
+</networkList></network>
+<status xmlns="{NS}/cellular-ru-status"><statusList><ctrlId>0</ctrlId>
+<Temperature_list><sensor>modem-lte-sub6-pa2</sensor><temperature>-3</temperature></Temperature_list>
+<pa_lte_sdr0_dsc_state>1</pa_lte_sdr0_dsc_state>
+</statusList></status>
+<context xmlns="{NS}/cellular-ru-context"><contextList><ctrlId>0</ctrlId>
+<context_data_list><ctx_controllerId>0</ctx_controllerId>
+<ctx_vlanInterface>TenGigE 1/0.1</ctx_vlanInterface>
+<ctx_ipv4OperState>up</ctx_ipv4OperState><ctx_ipv6OperState>down</ctx_ipv6OperState>
+<ctx_ipv4Uptime>39673</ctx_ipv4Uptime>
+<ctx_TxBytesOk>909561439</ctx_TxBytesOk><ctx_RxBytesOk>11590576895</ctx_RxBytesOk>
+<ctx_RxPacketsError>3</ctx_RxPacketsError></context_data_list>
+<context_data_list><ctx_controllerId>0</ctx_controllerId>
+<ctx_vlanInterface>&lt;not available>
+</ctx_vlanInterface><ctx_ipv4OperState>--</ctx_ipv4OperState>
+<ctx_RxBytesOk>0</ctx_RxBytesOk></context_data_list>
+</contextList></context>
+</cellular-ru></data></rpc-reply>"""
+
+
+def lookup(metrics, name, **labels):
+    return [v for n, l, v in metrics
+            if n == name and all(l.get(k) == w for k, w in labels.items())]
+
+
+class ParserTest(unittest.TestCase):
+    def setUp(self):
+        self.metrics = collector.parse_reply(ET.fromstring(REPLY), "0")
+
+    def test_headline_and_info(self):
+        self.assertEqual(lookup(self.metrics, "mru_rsrp_dbm"), [-75.0])
+        self.assertEqual(lookup(self.metrics, "mru_info", operator="Example Net",
+                                technology="5g-nsa", plmn="00101"), [1])
+        self.assertEqual(lookup(self.metrics, "mru_attached"), [1])
+
+    def test_bands(self):
+        m = self.metrics
+        self.assertEqual(len(lookup(m, "mru_band_active")), 4)
+        self.assertEqual(lookup(m, "mru_band_rsrp_dbm", band="N78"), [-78.0])
+        self.assertEqual(lookup(m, "mru_band_snr_db", band="N78"), [1.0])
+        for name, active in (("B3", 1), ("B7", 0), ("N78", 1), ("N28", 0)):
+            self.assertEqual(lookup(m, "mru_band_active", band=name), [active])
+        self.assertEqual(lookup(m, "mru_5g_active"), [1])
+        self.assertEqual(lookup(m, "mru_band_downlink_bandwidth_mhz",
+                                band="N78", role="S"), [90.0])
+
+    def test_placeholders_are_dropped(self):
+        m = self.metrics
+        self.assertEqual(lookup(m, "mru_band_snr_db", band="B7"), [])
+        self.assertEqual(lookup(m, "mru_band_snr_db", band="N28"), [])
+        self.assertEqual(lookup(m, "mru_antenna_rsrp_dbm"), [-74.0])
+        self.assertEqual(len(lookup(m, "mru_antenna_snr_db")), 1)
+
+    def test_status(self):
+        self.assertEqual(lookup(self.metrics, "mru_temperature_celsius",
+                                sensor="modem-lte-sub6-pa2"), [-3.0])
+        self.assertEqual(lookup(self.metrics, "mru_thermal_mitigation_state",
+                                sensor="pa_lte_sdr0_dsc_state"), [1.0])
+
+    def test_wan(self):
+        m = self.metrics
+        self.assertEqual(lookup(m, "wan_up", interface="TenGigE 1/0.1"), [1])
+        self.assertEqual(lookup(m, "wan_receive_bytes_total"), [11590576895.0])
+        self.assertEqual(lookup(m, "wan_transmit_bytes_total"), [909561439.0])
+        self.assertEqual(lookup(m, "wan_receive_errors_total"), [3.0])
+
+    def test_other_controller_is_ignored(self):
+        self.assertEqual(
+            collector.parse_reply(ET.fromstring(REPLY), "1"), [])
+
+    def test_render(self):
+        text = collector.render([("a", {"x": 'q"\\'}, 1), ("b", {}, -1.5),
+                                 ("c", {}, 11590576895.0)])
+        self.assertEqual(text, 'a{x="q\\"\\\\"} 1\nb -1.5\nc 11590576895\n')
+
+
+class SessionTest(unittest.TestCase):
+    # A tiny NETCONF server. The argument selects how it answers.
+    FAKE = textwrap.dedent("""
+        import re, sys
+        mode = sys.argv[1]
+        end = "]]>]]>"
+        ns = "urn:ietf:params:xml:ns:netconf:base:1.0"
+        def send(text):
+            sys.stdout.write(text + end); sys.stdout.flush()
+        send('<hello xmlns="%s"/>' % ns)
+        buffer = ""
+        while True:
+            c = sys.stdin.read(1)
+            if not c:
+                break
+            buffer += c
+            if not buffer.endswith(end):
+                continue
+            request, buffer = buffer[:-len(end)], ""
+            match = re.search(r'message-id="(\\d+)"', request)
+            if not match:
+                continue
+            if mode == "quit":
+                sys.stderr.write("Permission denied (publickey).\\n")
+                break
+            body = "<data/>"
+            if mode == "error":
+                body = "<rpc-error><error-tag>access-denied</error-tag></rpc-error>"
+            send('<rpc-reply xmlns="%s" message-id="%s">%s</rpc-reply>'
+                 % (ns, match.group(1), body))
+    """)
+
+    def session(self, mode):
+        session = collector.NetconfSession(
+            [sys.executable, "-u", "-c", self.FAKE, mode], timeout=5)
+        self.addCleanup(session.close)
+        session.open()
+        return session
+
+    def test_repeated_requests(self):
+        session = self.session("ok")
+        self.assertEqual(session.get("<a/>").get("message-id"), "1")
+        self.assertEqual(session.get("<a/>").get("message-id"), "2")
+
+    def test_rpc_error(self):
+        with self.assertRaisesRegex(ConnectionError, "access-denied"):
+            self.session("error").get("<a/>")
+
+    def test_lost_session_reports_ssh_message(self):
+        with self.assertRaisesRegex(ConnectionError, "Permission denied"):
+            self.session("quit").get("<a/>")
+
+    def test_stale_data_is_withheld(self):
+        c = collector.Collector(None, "0", 30)
+        c.metrics = collector.parse_reply(ET.fromstring(REPLY), "0")
+        text = c.exposition()
+        self.assertIn("mru_up 0\n", text)
+        self.assertNotIn("mru_rsrp_dbm", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

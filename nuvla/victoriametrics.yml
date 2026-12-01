@@ -1,0 +1,222 @@
+# VictoriaMetrics + vmui for the ONE641 (ARM64), deployed through Nuvla.
+# Self-contained: scrape config and dashboard are inline, so no extra files are needed.
+# Inline "configs: content:" needs Docker Compose 2.23.1 or later.
+
+services:
+  victoriametrics:
+    image: victoriametrics/victoria-metrics:v1.157.0
+    network_mode: host
+    restart: unless-stopped
+    mem_limit: 128m
+    command:
+      - -storageDataPath=/storage
+      - -retentionPeriod=${VM_RETENTION:-30d}
+      # LAN address only. 0.0.0.0 would also listen on the mobile interface.
+      - -httpListenAddr=${VM_LISTEN_ADDR:-192.168.164.1}:8428
+      # Authentication stays disabled while the user name is empty.
+      - -httpAuth.username=${VM_USER:-}
+      - -httpAuth.password=${VM_PASSWORD:-}
+      - -memory.allowedBytes=48MB
+      - -selfScrapeInterval=30s
+      - -promscrape.config=/etc/vm/scrape.yml
+      - -vmui.customDashboardsPath=/etc/vm/dashboards
+    configs:
+      - source: scrape
+        target: /etc/vm/scrape.yml
+      - source: router_dashboard
+        target: /etc/vm/dashboards/router.json
+      - source: mru_dashboard
+        target: /etc/vm/dashboards/mru.json
+    volumes:
+      - vmdata:/storage
+    logging:
+      driver: json-file
+      options:
+        max-size: 1m
+        max-file: "2"
+
+volumes:
+  vmdata:
+
+configs:
+  scrape:
+    content: |
+      global:
+        scrape_interval: 30s
+      scrape_configs:
+        # The node_exporter container already running on the router.
+        - job_name: node
+          static_configs:
+            - targets: ["127.0.0.1:9100"]
+          metric_relabel_configs:
+            # Keep only what the dashboard needs, to save RAM and flash.
+            - source_labels: [__name__]
+              regex: "node_(cpu_seconds_total|load1|boot_time_seconds|memory_(MemAvailable|MemTotal)_bytes|network_(receive|transmit)_bytes_total|filesystem_(avail|size)_bytes)"
+              action: keep
+        # 5G signal and WAN traffic from the mru5g-collector container.
+        - job_name: mru
+          static_configs:
+            - targets: ["127.0.0.1:9877"]
+
+  mru_dashboard:
+    content: |
+      {
+        "title": "MRU-5G and traffic",
+        "rows": [
+          {
+            "title": "WAN traffic",
+            "panels": [
+              {
+                "title": "Throughput (Mbit/s)",
+                "width": 8,
+                "expr": [
+                  "rate(wan_receive_bytes_total[2m]) * 8 / 1000000",
+                  "rate(wan_transmit_bytes_total[2m]) * 8 / 1000000"
+                ],
+                "alias": ["Download", "Upload"]
+              },
+              {
+                "title": "Data volume, last 24 h (GB)",
+                "width": 4,
+                "expr": [
+                  "increase(wan_receive_bytes_total[24h]) / 1000000000",
+                  "increase(wan_transmit_bytes_total[24h]) / 1000000000"
+                ],
+                "alias": ["Download", "Upload"]
+              }
+            ]
+          },
+          {
+            "title": "Signal per band",
+            "panels": [
+              {
+                "title": "RSRP (dBm)",
+                "width": 6,
+                "expr": ["mru_band_rsrp_dbm"],
+                "alias": ["{{rat}} {{band}} {{role}} {{earfcn}}"]
+              },
+              {
+                "title": "SNR (dB)",
+                "width": 6,
+                "expr": ["mru_band_snr_db"],
+                "alias": ["{{rat}} {{band}} {{role}} {{earfcn}}"]
+              },
+              {
+                "title": "RSRQ (dB)",
+                "width": 6,
+                "expr": ["mru_band_rsrq_db"],
+                "alias": ["{{rat}} {{band}} {{role}} {{earfcn}}"]
+              },
+              {
+                "title": "CQI",
+                "width": 6,
+                "expr": ["mru_band_cqi"],
+                "alias": ["{{rat}} {{band}} {{role}} {{earfcn}}"]
+              }
+            ]
+          },
+          {
+            "title": "Cells and connection",
+            "panels": [
+              {
+                "title": "Band active (1 = in use)",
+                "width": 6,
+                "expr": ["mru_band_active"],
+                "alias": ["{{rat}} {{band}} {{role}} {{earfcn}}"]
+              },
+              {
+                "title": "Physical cell ID (a step is a cell change)",
+                "width": 6,
+                "expr": ["mru_band_pci"],
+                "alias": ["{{rat}} {{band}} {{role}} {{earfcn}}"]
+              },
+              {
+                "title": "Connection state (1 = yes)",
+                "width": 6,
+                "expr": ["mru_attached", "mru_5g_active", "wan_up", "mru_up"],
+                "alias": ["Attached", "5G active", "WAN up", "Collector OK"]
+              },
+              {
+                "title": "RSRP per antenna (dBm)",
+                "width": 6,
+                "expr": ["mru_antenna_rsrp_dbm"],
+                "alias": ["{{antenna}} {{mode}}"]
+              }
+            ]
+          },
+          {
+            "title": "Modem health",
+            "panels": [
+              {
+                "title": "Temperature (C)",
+                "width": 6,
+                "expr": ["mru_temperature_celsius"],
+                "alias": ["{{sensor}}"]
+              },
+              {
+                "title": "Thermal mitigation level",
+                "width": 6,
+                "expr": ["mru_thermal_mitigation_state"],
+                "alias": ["{{sensor}}"]
+              }
+            ]
+          }
+        ]
+      }
+
+  router_dashboard:
+    content: |
+      {
+        "title": "ONE641 router",
+        "rows": [
+          {
+            "title": "System",
+            "panels": [
+              {
+                "title": "CPU busy (%)",
+                "width": 6,
+                "expr": ["100 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m])) * 100"],
+                "alias": ["CPU busy"]
+              },
+              {
+                "title": "Memory (MB)",
+                "width": 6,
+                "expr": [
+                  "node_memory_MemAvailable_bytes / 1024 / 1024",
+                  "process_resident_memory_bytes / 1024 / 1024"
+                ],
+                "alias": ["Router available", "VictoriaMetrics used"]
+              },
+              {
+                "title": "Free space under /media/user (MB)",
+                "width": 6,
+                "expr": ["node_filesystem_avail_bytes{mountpoint=~\"/media/user.*\"} / 1024 / 1024"],
+                "alias": ["{{mountpoint}}"]
+              },
+              {
+                "title": "Scrape health (1 = up)",
+                "width": 6,
+                "expr": ["up"],
+                "alias": ["{{job}}"]
+              }
+            ]
+          },
+          {
+            "title": "Wi-Fi traffic",
+            "panels": [
+              {
+                "title": "Received by router (kbit/s)",
+                "width": 6,
+                "expr": ["rate(node_network_receive_bytes_total{device=~\"iwl.*\"}[5m]) * 8 / 1000"],
+                "alias": ["{{device}}"]
+              },
+              {
+                "title": "Sent by router (kbit/s)",
+                "width": 6,
+                "expr": ["rate(node_network_transmit_bytes_total{device=~\"iwl.*\"}[5m]) * 8 / 1000"],
+                "alias": ["{{device}}"]
+              }
+            ]
+          }
+        ]
+      }

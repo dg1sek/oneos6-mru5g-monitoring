@@ -1,0 +1,10 @@
+# Local notes about a particular installation
+SITE-NOTES.md
+
+__pycache__/
+*.pyc
+
+# Keys must never be committed
+keys/
+id_*
+*.pem
