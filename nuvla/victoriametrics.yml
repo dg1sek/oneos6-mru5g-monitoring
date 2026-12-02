@@ -10,7 +10,7 @@ services:
     # Compose does not recreate the container when only the inline configs below change:
     # raise this number with every such change.
     labels:
-      config-revision: "7"
+      config-revision: "9"
     mem_limit: 256m
     command:
       - -storageDataPath=/storage
@@ -103,6 +103,59 @@ configs:
                   "increase(wan_transmit_bytes_total[24h]) / 1000000000"
                 ],
                 "alias": ["Download", "Upload"]
+              }
+            ]
+          },
+          {
+            "title": "Carrier aggregation and throughput",
+            "panels": [
+              {
+                "title": "Aggregated carriers (MRU-5G maximum: 5)",
+                "width": 6,
+                "expr": [
+                  "sum(mru_band_active)",
+                  "sum(mru_band_active{rat=\"4g\"})",
+                  "sum(mru_band_active{rat=\"5g\"})"
+                ],
+                "alias": ["Total", "4G", "5G"]
+              },
+              {
+                "title": "Throughput (Mbit/s), same time scale",
+                "width": 6,
+                "expr": [
+                  "rate(wan_receive_bytes_total[2m]) * 8 / 1000000",
+                  "rate(wan_transmit_bytes_total[2m]) * 8 / 1000000"
+                ],
+                "alias": ["Download", "Upload"]
+              }
+            ]
+          },
+          {
+            "title": "Signal and cell per carrier (the bar at -140 dBm shows which cell serves the band, one color per cell, gap = band off)",
+            "panels": [
+              {
+                "title": "B3 (4G, EARFCN 1300): RSRP and cell",
+                "width": 6,
+                "expr": ["mru_band_rsrp_dbm{band=\"B3\"}", "mru_band_cell{band=\"B3\"} - 141"],
+                "alias": ["RSRP (dBm)", "Cell {{pci}}"]
+              },
+              {
+                "title": "B7 (4G, EARFCN 3000): RSRP and cell",
+                "width": 6,
+                "expr": ["mru_band_rsrp_dbm{band=\"B7\"}", "mru_band_cell{band=\"B7\"} - 141"],
+                "alias": ["RSRP (dBm)", "Cell {{pci}}"]
+              },
+              {
+                "title": "N28 (5G, EARFCN 153630): RSRP and cell",
+                "width": 6,
+                "expr": ["mru_band_rsrp_dbm{band=\"N28\"}", "mru_band_cell{band=\"N28\"} - 141"],
+                "alias": ["RSRP (dBm)", "Cell {{pci}}"]
+              },
+              {
+                "title": "N78 (5G, EARFCN 650400): RSRP and cell",
+                "width": 6,
+                "expr": ["mru_band_rsrp_dbm{band=\"N78\"}", "mru_band_cell{band=\"N78\"} - 141"],
+                "alias": ["RSRP (dBm)", "Cell {{pci}}"]
               }
             ]
           },
@@ -262,16 +315,6 @@ configs:
                 "width": 4,
                 "expr": ["rate(nat_sessions_closed_total[5m]) * 60"],
                 "alias": ["Closed per minute"]
-              },
-              {
-                "title": "NAT dropped, last hour",
-                "width": 12,
-                "expr": [
-                  "increase(nat_dropped_in_packets_total[1h])",
-                  "increase(nat_dropped_out_packets_total[1h])",
-                  "increase(nat_sessions_dropped_memory_total[1h])"
-                ],
-                "alias": ["Inbound packets", "Outbound packets", "Sessions (memory full)"]
               }
             ]
           },

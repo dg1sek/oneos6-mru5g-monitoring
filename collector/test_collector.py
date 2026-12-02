@@ -90,6 +90,12 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(lookup(m, "mru_band_downlink_bandwidth_mhz",
                                 band="N78", role="S"), [90.0])
 
+    def test_cell_series_only_for_active_bands(self):
+        cells = [l for n, l, v in self.metrics if n == "mru_band_cell"]
+        self.assertEqual(sorted(c["band"] for c in cells), ["B3", "N78"])
+        for c in cells:
+            self.assertTrue(c["pci"].isdigit())
+
     def test_placeholders_are_dropped(self):
         m = self.metrics
         self.assertEqual(lookup(m, "mru_band_snr_db", band="B7"), [])

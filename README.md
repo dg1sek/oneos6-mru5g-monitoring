@@ -104,7 +104,7 @@ Tests:
 Not needed to use the published image. GitHub Actions runs the tests on pushes to `main` and on
 pull requests. It builds and publishes the `linux/arm64` image **only for tags** `v*`:
 
-1. Push a tag such as `v0.2.0`; it is published as `dg1sek/dg1sek:mru5g-collector-0.2.0`.
+1. Push a tag such as `v0.3.0`; it is published as `dg1sek/dg1sek:mru5g-collector-0.3.0`.
 2. Change the image tag in `nuvla/collector.yml`, then update the app and its deployment in
    Nuvla. Neither is updated automatically.
 

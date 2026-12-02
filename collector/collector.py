@@ -112,6 +112,10 @@ def parse_network(entry):
         if labels["rat"].lower() == "5g" and active:
             nr_active = 1
         out.append(("mru_band_active", labels, active))
+        # One series per cell while the band is in use: a new cell is a new series.
+        pci = number(band.get("pci"))
+        if active and pci is not None:
+            out.append(("mru_band_cell", dict(labels, pci=str(int(pci))), 1))
         for metric, leaf, kind in (
                 ("mru_band_rsrp_dbm", "RSRP", "rsrp"),
                 ("mru_band_rsrq_db", "RSRQ", "rsrq"),
