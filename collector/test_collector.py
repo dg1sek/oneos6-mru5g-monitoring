@@ -52,7 +52,16 @@ REPLY = f"""<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-i
 </ctx_vlanInterface><ctx_ipv4OperState>--</ctx_ipv4OperState>
 <ctx_RxBytesOk>0</ctx_RxBytesOk></context_data_list>
 </contextList></context>
-</cellular-ru></data></rpc-reply>"""
+</cellular-ru>
+<system xmlns="http://oneaccess-net.com/oneos/glob"><ip>
+<nat xmlns="http://oneaccess-net.com/oneos/ipservices/nat"><statistics>
+<sess-activ>114</sess-activ><sess-closed>10990</sess-closed>
+<in-trans>1907400</in-trans><out-trans>1767284</out-trans>
+<in-drops>0</in-drops><out-drops>71</out-drops><mem-drops>0</mem-drops>
+<alloc-drop>0</alloc-drop>
+<alg><alg-name>ftp</alg-name><in-trans-alg>0</in-trans-alg></alg>
+</statistics></nat></ip></system>
+</data></rpc-reply>"""
 
 
 def lookup(metrics, name, **labels):
@@ -101,9 +110,33 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(lookup(m, "wan_transmit_bytes_total"), [909561439.0])
         self.assertEqual(lookup(m, "wan_receive_errors_total"), [3.0])
 
+    def test_nat(self):
+        m = self.metrics
+        self.assertEqual(lookup(m, "nat_sessions_active"), [114.0])
+        self.assertEqual(lookup(m, "nat_sessions_closed_total"), [10990.0])
+        self.assertEqual(lookup(m, "nat_translated_in_packets_total"), [1907400.0])
+        self.assertEqual(lookup(m, "nat_dropped_out_packets_total"), [71.0])
+        self.assertEqual(lookup(m, "nat_sessions_dropped_memory_total"), [0.0])
+
+    def test_reply_without_nat_still_works(self):
+        root = ET.fromstring(REPLY)
+        for data in list(root):
+            for child in list(data):
+                if child.tag.endswith("}system"):
+                    data.remove(child)
+        m = collector.parse_reply(root, "0")
+        self.assertEqual(lookup(m, "nat_sessions_active"), [])
+        self.assertEqual(lookup(m, "wan_up", interface="TenGigE 1/0.1"), [1])
+
+    def test_filter_requests_nat_only_as_statistics(self):
+        self.assertIn("<statistics/>", collector.FILTER)
+        self.assertIn("ipservices/nat", collector.FILTER)
+        ET.fromstring(f"<filter>{collector.FILTER}</filter>")
+
     def test_other_controller_is_ignored(self):
-        self.assertEqual(
-            collector.parse_reply(ET.fromstring(REPLY), "1"), [])
+        # NAT belongs to the router, not to a modem controller.
+        other = collector.parse_reply(ET.fromstring(REPLY), "1")
+        self.assertEqual([n for n, _, _ in other if not n.startswith("nat_")], [])
 
     def test_render(self):
         text = collector.render([("a", {"x": 'q"\\'}, 1), ("b", {}, -1.5),

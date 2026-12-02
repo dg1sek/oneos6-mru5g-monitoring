@@ -8,7 +8,7 @@ on the router that are deployed through [nuvla.io](https://nuvla.io).
 
 | Nuvla app | Compose file | Purpose | Listens on |
 |---|---|---|---|
-| collector | `nuvla/collector.yml` | Per-band radio values, modem temperatures, WAN counters | `127.0.0.1:9877` |
+| collector | `nuvla/collector.yml` | Per-band radio values, modem temperatures, WAN counters, NAT sessions | `127.0.0.1:9877` |
 | VictoriaMetrics | `nuvla/victoriametrics.yml` | Storage and dashboards | LAN address, 8428 |
 
 VictoriaMetrics also scrapes a Prometheus `node_exporter` on port 9100, which is not part of
@@ -72,13 +72,14 @@ data.
 
 `collector/collector.py` uses only the Python standard library and an OpenSSH client. It keeps
 one NETCONF session (SSH subsystem `netconf`, port 830) and sends one read-only `<get>` every
-`INTERVAL` seconds for three subtrees of `cellular-ru`:
+`INTERVAL` seconds for three subtrees of `cellular-ru` and for the NAT statistics:
 
 | Subtree | Content used |
 |---|---|
 | `network` | Operator, technology, per-band and per-antenna signal values |
 | `status` | Modem temperatures (thermal mitigation levels are served but not stored) |
 | `context` | WAN bytes, packets, errors, connection state and uptime |
+| `system/ip/nat/statistics` | Active and closed NAT sessions, translated and dropped packets |
 
 The WAN counters are those of the cellular data context; they restart when the connection does.
 Implausible values (for example SNR 254 or -32768) are dropped. `mru_up` is 0 when data is stale.

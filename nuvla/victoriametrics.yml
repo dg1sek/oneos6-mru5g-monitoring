@@ -10,7 +10,7 @@ services:
     # Compose does not recreate the container when only the inline configs below change:
     # raise this number with every such change.
     labels:
-      config-revision: "6"
+      config-revision: "7"
     mem_limit: 256m
     command:
       - -storageDataPath=/storage
@@ -245,6 +245,33 @@ configs:
                 "width": 6,
                 "expr": ["node_hwmon_temp_celsius * on(chip) group_left(chip_name) node_hwmon_chip_names"],
                 "alias": ["{{chip_name}}"]
+              }
+            ]
+          },
+          {
+            "title": "NAT",
+            "panels": [
+              {
+                "title": "NAT sessions (active)",
+                "width": 8,
+                "expr": ["nat_sessions_active"],
+                "alias": ["Active sessions"]
+              },
+              {
+                "title": "NAT sessions closed per minute",
+                "width": 4,
+                "expr": ["rate(nat_sessions_closed_total[5m]) * 60"],
+                "alias": ["Closed per minute"]
+              },
+              {
+                "title": "NAT dropped, last hour",
+                "width": 12,
+                "expr": [
+                  "increase(nat_dropped_in_packets_total[1h])",
+                  "increase(nat_dropped_out_packets_total[1h])",
+                  "increase(nat_sessions_dropped_memory_total[1h])"
+                ],
+                "alias": ["Inbound packets", "Outbound packets", "Sessions (memory full)"]
               }
             ]
           },

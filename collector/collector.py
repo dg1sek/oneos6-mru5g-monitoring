@@ -1,8 +1,9 @@
-"""MRU-5G and WAN traffic exporter for OneOS6, using NETCONF.
+"""MRU-5G, WAN traffic and NAT exporter for OneOS6, using NETCONF.
 
 Keeps one NETCONF session (SSH subsystem) to the router, reads the cellular
-state data every INTERVAL seconds with a read-only <get>, and serves the values
-in Prometheus format. Standard library only; needs an OpenSSH client.
+state data and the NAT statistics every INTERVAL seconds with a read-only <get>,
+and serves the values in Prometheus format. Standard library only; needs an
+OpenSSH client.
 """
 
 import os
@@ -25,11 +26,14 @@ HELLO = (f'<?xml version="1.0" encoding="UTF-8"?><hello xmlns="{BASE_NS}">'
          "<capabilities><capability>urn:ietf:params:netconf:base:1.0"
          "</capability></capabilities></hello>")
 
-# Only these three subtrees are requested.
+# Only these subtrees are requested: three cellular ones and the NAT statistics.
 FILTER = (f'<cellular-ru xmlns="{ONEOS_NS}/outdoor5g">'
           + "".join(f'<{name} xmlns="{ONEOS_NS}/cellular-ru-{name}"/>'
                     for name in ("network", "status", "context"))
-          + "</cellular-ru>")
+          + "</cellular-ru>"
+          + '<system xmlns="http://oneaccess-net.com/oneos/glob"><ip>'
+          '<nat xmlns="http://oneaccess-net.com/oneos/ipservices/nat">'
+          "<statistics/></nat></ip></system>")
 
 # Values outside these ranges are placeholders (for example SNR 254 or -32768).
 LIMITS = {
@@ -175,6 +179,27 @@ def parse_context(root, controller):
     return out
 
 
+def parse_nat(root):
+    """NAT session counts and counters; nothing if the router does not report them."""
+    out = []
+    for item in entries(root, "statistics"):
+        stats = values(item)
+        if "sess-activ" not in stats:
+            continue
+        for metric, leaf in (
+                ("nat_sessions_active", "sess-activ"),
+                ("nat_sessions_closed_total", "sess-closed"),
+                ("nat_translated_in_packets_total", "in-trans"),
+                ("nat_translated_out_packets_total", "out-trans"),
+                ("nat_dropped_in_packets_total", "in-drops"),
+                ("nat_dropped_out_packets_total", "out-drops"),
+                ("nat_sessions_dropped_memory_total", "mem-drops"),
+                ("nat_session_allocation_failures_total", "alloc-drop")):
+            add(out, metric, {}, stats.get(leaf))
+        break
+    return out
+
+
 def parse_reply(root, controller):
     """All metrics from the reply to the <get> request."""
     out = []
@@ -184,6 +209,7 @@ def parse_reply(root, controller):
             if values(entry).get("ctrlId") == controller:
                 out.extend(parser(entry))
     out.extend(parse_context(root, controller))
+    out.extend(parse_nat(root))
     return out
 
 
