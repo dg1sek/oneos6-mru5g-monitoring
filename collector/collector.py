@@ -217,6 +217,58 @@ def parse_reply(root, controller):
     return out
 
 
+def parse_iw_interfaces(text):
+    """(interface, ssid) of every access point in the output of `iw dev`."""
+    found, name, kind, ssid = [], None, None, None
+    for line in text.splitlines() + ["Interface "]:
+        words = line.split(None, 1)
+        if not words:
+            continue
+        if words[0] == "Interface":
+            if name and kind == "AP" and ssid:
+                found.append((name, ssid))
+            name, kind, ssid = (words[1].strip() if len(words) > 1 else None), None, None
+        elif words[0] == "type" and len(words) > 1:
+            kind = words[1].strip()
+        elif words[0] == "ssid" and len(words) > 1:
+            ssid = words[1].strip()
+    return found
+
+
+def parse_iw_stations(text):
+    """MAC addresses in the output of `iw dev <interface> station dump`."""
+    return sorted({m.group(1).lower() for m in re.finditer(
+        r"^Station\s+((?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2})", text, re.M)})
+
+
+def wifi_metrics(interfaces, stations):
+    """Client counts per access point and one series per connected client.
+
+    stations maps an interface name to the list of client MAC addresses."""
+    out = []
+    for name, ssid in interfaces:
+        macs = stations.get(name, [])
+        out.append(("wifi_clients", {"interface": name, "ssid": ssid}, len(macs)))
+        for mac in macs:
+            out.append(("wifi_client_info",
+                        {"interface": name, "ssid": ssid, "mac": mac}, 1))
+    return out
+
+
+def read_wifi():
+    """Wi-Fi client metrics from `iw`; empty if iw is missing or fails."""
+    try:
+        run = lambda *args: subprocess.run(  # noqa: E731
+            ["iw", *args], capture_output=True, text=True, timeout=10,
+            check=True).stdout
+        interfaces = parse_iw_interfaces(run("dev"))
+        stations = {name: parse_iw_stations(run("dev", name, "station", "dump"))
+                    for name, _ in interfaces}
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return wifi_metrics(interfaces, stations)
+
+
 def render(metrics):
     """Prometheus text exposition format."""
     lines = []
@@ -341,8 +393,14 @@ class Collector:
         self.interval = interval
         self.lock = threading.Lock()
         self.metrics = []
+        self.wifi = []
         self.last_success = 0.0
         self.duration = 0.0
+
+    def poll_wifi(self):
+        wifi = read_wifi()
+        with self.lock:
+            self.wifi = wifi
 
     def poll(self):
         started = time.monotonic()
@@ -365,6 +423,7 @@ class Collector:
         delay = self.interval
         while True:
             started = time.monotonic()
+            self.poll_wifi()
             try:
                 self.poll()
                 delay = self.interval
@@ -386,7 +445,7 @@ class Collector:
                       ("mru_poll_duration_seconds", {}, round(self.duration, 3)),
                       ("mru_last_success_timestamp_seconds", {},
                        int(self.last_success))]
-            return render(status + (self.metrics if fresh else []))
+            return render(status + (self.metrics if fresh else []) + self.wifi)
 
 
 def ensure_key(path):

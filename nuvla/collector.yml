@@ -1,10 +1,10 @@
-# MRU-5G, WAN traffic and NAT collector for OneOS6 routers (ARM64), deployed through Nuvla.
+# MRU-5G, WAN traffic, NAT and Wi-Fi client collector for OneOS6 routers (ARM64), deployed through Nuvla.
 # The container creates its own SSH key; the public key is printed in its log and
 # has to be authorized on the router for ROUTER_USER.
 
 services:
   collector:
-    image: dg1sek/dg1sek:mru5g-collector-0.3.0
+    image: dg1sek/dg1sek:mru5g-collector-0.4.0
     container_name: mru5g-collector
     network_mode: host
     restart: unless-stopped

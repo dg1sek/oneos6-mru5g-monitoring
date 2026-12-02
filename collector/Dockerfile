@@ -1,6 +1,6 @@
 FROM python:3.13-alpine
 
-RUN apk add --no-cache openssh-client openssh-keygen
+RUN apk add --no-cache openssh-client openssh-keygen iw
 
 WORKDIR /app
 COPY collector.py .

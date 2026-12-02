@@ -10,7 +10,7 @@ services:
     # Compose does not recreate the container when only the inline configs below change:
     # raise this number with every such change.
     labels:
-      config-revision: "9"
+      config-revision: "10"
     mem_limit: 256m
     command:
       - -storageDataPath=/storage
@@ -364,6 +364,17 @@ configs:
                 "width": 6,
                 "expr": ["rate(node_network_transmit_bytes_total{device=~\"iwl.*\"}[5m]) * 8 / 1000"],
                 "alias": ["{{device}}"]
+              }
+            ]
+          },
+          {
+            "title": "Wi-Fi clients",
+            "panels": [
+              {
+                "title": "Wi-Fi clients connected",
+                "width": 12,
+                "expr": ["sum(wifi_clients)", "sum by (ssid) (wifi_clients)"],
+                "alias": ["Total", "{{ssid}}"]
               }
             ]
           }

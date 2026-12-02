@@ -81,6 +81,19 @@ one NETCONF session (SSH subsystem `netconf`, port 830) and sends one read-only 
 | `context` | WAN bytes, packets, errors, connection state and uptime |
 | `system/ip/nat/statistics` | Active and closed NAT sessions, translated and dropped packets |
 
+Wi-Fi clients are not read over NETCONF: the container runs `iw dev <access point> station dump`
+(the container uses the host network, so no extra rights are needed). `wifi_clients` counts the
+clients per access point and `wifi_client_info` has one series per connected MAC address. Nothing
+is reported if `iw` finds no access point.
+
+vmui dashboards cannot show tables. To list the 10 most recently seen clients, open the Query tab,
+switch to Table and run:
+
+    topk(10, timestamp(last_over_time(wifi_client_info[30d])))
+
+The value is the Unix time of the last sample. MAC addresses are personal data: they are stored for
+the retention period (30 days).
+
 The WAN counters are those of the cellular data context; they restart when the connection does.
 Implausible values (for example SNR 254 or -32768) are dropped. `mru_up` is 0 when data is stale.
 

@@ -210,5 +210,53 @@ class SessionTest(unittest.TestCase):
         self.assertNotIn("mru_rsrp_dbm", text)
 
 
+IW_DEV = """phy#2
+\tInterface iwl1.1
+\t\tifindex 29
+\t\tssid Example_5
+\t\ttype AP
+\t\tchannel 132 (5660 MHz)
+\tInterface wlan0
+\t\tifindex 27
+\t\ttype AP
+phy#1
+\tInterface wlx000a520c1783
+\t\ttype managed
+\t\tssid Upstream
+phy#0
+\tInterface iwl0.1
+\t\tssid Example_2.4
+\t\ttype AP
+"""
+
+IW_STATIONS = """Station 8C:E9:EE:00:00:01 (on iwl1.1)
+\tinactive time:\t40 ms
+\tsignal:  \t-80 [-80, -82] dBm
+Station 02:00:00:00:00:02 (on iwl1.1)
+\tinactive time:\t900 ms
+"""
+
+
+class WifiTest(unittest.TestCase):
+    def test_only_named_access_points_are_listed(self):
+        self.assertEqual(collector.parse_iw_interfaces(IW_DEV),
+                         [("iwl1.1", "Example_5"), ("iwl0.1", "Example_2.4")])
+
+    def test_station_macs_are_lowercase_and_unique(self):
+        self.assertEqual(collector.parse_iw_stations(IW_STATIONS),
+                         ["02:00:00:00:00:02", "8c:e9:ee:00:00:01"])
+        self.assertEqual(collector.parse_iw_stations(""), [])
+
+    def test_metrics(self):
+        macs = collector.parse_iw_stations(IW_STATIONS)
+        m = collector.wifi_metrics(collector.parse_iw_interfaces(IW_DEV),
+                                   {"iwl1.1": macs})
+        self.assertEqual(lookup(m, "wifi_clients", interface="iwl1.1"), [2])
+        self.assertEqual(lookup(m, "wifi_clients", interface="iwl0.1"), [0])
+        self.assertEqual(len(lookup(m, "wifi_client_info")), 2)
+        self.assertEqual(lookup(m, "wifi_client_info",
+                                mac="8c:e9:ee:00:00:01", ssid="Example_5"), [1])
+
+
 if __name__ == "__main__":
     unittest.main()
