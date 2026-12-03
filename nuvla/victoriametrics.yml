@@ -10,7 +10,7 @@ services:
     # Compose does not recreate the container when only the inline configs below change:
     # raise this number with every such change.
     labels:
-      config-revision: "10"
+      config-revision: "12"
     mem_limit: 256m
     command:
       - -storageDataPath=/storage
@@ -249,16 +249,15 @@ configs:
             "title": "Power",
             "panels": [
               {
-                "title": "ONE641 power consumption (W)",
-                "width": 8,
-                "expr": ["node_hwmon_power_watt"],
-                "alias": ["Input power"]
-              },
-              {
-                "title": "ONE641 energy, last 24 h (Wh)",
-                "width": 4,
-                "expr": ["sum_over_time(node_hwmon_power_watt[24h]) * 30 / 3600"],
-                "alias": ["Energy"]
+                "title": "ONE641 power consumption (W): instant value and OneOS 15-minute statistics",
+                "width": 12,
+                "expr": [
+                  "node_hwmon_power_watt",
+                  "first_over_time(oneos_power_watt{window=\"15m\",stat=\"avg\"}[15m] offset -15m)",
+                  "first_over_time(oneos_power_watt{window=\"15m\",stat=\"max\"}[15m] offset -15m)",
+                  "first_over_time(oneos_power_watt{window=\"15m\",stat=\"min\"}[15m] offset -15m)"
+                ],
+                "alias": ["Instant (every 30 s)", "OneOS 15 min average", "OneOS 15 min maximum", "OneOS 15 min minimum"]
               },
               {
                 "title": "ONE641 input voltage (V)",

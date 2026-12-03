@@ -150,6 +150,73 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(text, 'a{x="q\\"\\\\"} 1\nb -1.5\nc 11590576895\n')
 
 
+PWR_NS = "http://oneaccess-net.com/oneos/infrastructure/hwmgr-stats-show"
+
+
+def power_row(date, rtc, low, high, avg):
+    return (f"<history_rows><date>{date}</date><rtc>{rtc}</rtc>"
+            "<sysUpTime>P1DT17H30M7S</sysUpTime>"
+            f"<powerPIN_min>{low}</powerPIN_min><powerPIN_max>{high}</powerPIN_max>"
+            f"<powerPIN_avg>{avg}</powerPIN_avg></history_rows>")
+
+
+def power_reply(rows):
+    """Reply shaped like the router's: the 15-minute table, plus the same
+    data again under stat-15-min, which the parser must not count twice."""
+    return ET.fromstring(
+        f'<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><data>'
+        f'<power-consumption xmlns="{PWR_NS}"><historical-stats>'
+        "<powerconverters><hs_index>1</hs_index><hs_pwrname>PWR_PIN</hs_pwrname>"
+        f"<history_tables><hist_name>stat-15-min</hist_name>{''.join(rows)}"
+        "</history_tables></powerconverters>"
+        "<stat-15-min><powerconverters><hs_index>1</hs_index>"
+        f"<hs_pwrname>PWR_PIN</hs_pwrname>{''.join(rows)}</powerconverters>"
+        "</stat-15-min></historical-stats></power-consumption></data></rpc-reply>")
+
+
+class PowerTest(unittest.TestCase):
+    # 2026-12-03 11:50:00 local time is 10:50:00 UTC (router on CET, UTC+1).
+    NOW = 1796295000.0 + 15
+
+    def test_last_finished_interval_is_reported_with_its_end_time(self):
+        root = power_reply([
+            power_row("2026-12-03", "11:45:00", 11544, 14637, 12069),
+            power_row("2026-12-03", "11:50:15", 11800, 12100, 11950)])
+        out = collector.parse_power(root, now=self.NOW)
+        got = {labels["stat"]: (value, stamp) for _, labels, value, stamp in out}
+        end_ms = (1796295000 - 300) * 1000   # 10:45:00 UTC
+        self.assertEqual(got, {"min": (11.544, end_ms), "max": (14.637, end_ms),
+                               "avg": (12.069, end_ms)})
+        self.assertEqual({tuple(l.items()) for _, l, _, _ in out},
+                         {(("input", "PWR_PIN"), ("window", "15m"), ("stat", s))
+                          for s in ("min", "max", "avg")})
+
+    def test_only_the_running_interval_gives_nothing(self):
+        root = power_reply([power_row("2026-12-03", "11:50:15", 1, 2, 3)])
+        self.assertEqual(collector.parse_power(root, now=self.NOW), [])
+
+    def test_empty_reply_gives_nothing(self):
+        root = ET.fromstring('<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:'
+                             'base:1.0"><data/></rpc-reply>')
+        self.assertEqual(collector.parse_power(root), [])
+
+    def test_row_order_does_not_matter(self):
+        rows = [power_row("2026-12-03", "11:50:15", 1, 2, 3000),
+                power_row("2026-12-03", "11:45:00", 1, 2, 2000),
+                power_row("2026-12-03", "11:30:00", 1, 2, 1000)]
+        out = collector.parse_power(power_reply(rows), now=self.NOW)
+        self.assertEqual({v for n, l, v, _ in out if l["stat"] == "avg"}, {2.0})
+
+    def test_render_with_timestamp(self):
+        text = collector.render([("p", {"stat": "avg"}, 12.069, 1796293500000),
+                                 ("q", {}, 1)])
+        self.assertEqual(text, 'p{stat="avg"} 12.069 1796293500000\nq 1\n')
+
+    def test_power_filter_is_valid_xml(self):
+        ET.fromstring(f"<filter>{collector.POWER_FILTER}</filter>")
+        self.assertIn("hwmgr-stats-show", collector.POWER_FILTER)
+
+
 class SessionTest(unittest.TestCase):
     # A tiny NETCONF server. The argument selects how it answers.
     FAKE = textwrap.dedent("""

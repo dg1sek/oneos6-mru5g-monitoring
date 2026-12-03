@@ -6,6 +6,7 @@ and serves the values in Prometheus format. Standard library only; needs an
 OpenSSH client.
 """
 
+import calendar
 import os
 import queue
 import re
@@ -34,6 +35,14 @@ FILTER = (f'<cellular-ru xmlns="{ONEOS_NS}/outdoor5g">'
           + '<system xmlns="http://oneaccess-net.com/oneos/glob"><ip>'
           '<nat xmlns="http://oneaccess-net.com/oneos/ipservices/nat">'
           "<statistics/></nat></ip></system>")
+
+# OneOS6 power history (needs `system power-consumption historical-stats enable`),
+# requested separately so a router without it cannot break the other metrics.
+POWER_FILTER = ('<power-consumption xmlns="http://oneaccess-net.com/oneos/'
+                'infrastructure/hwmgr-stats-show"><historical-stats/>'
+                "</power-consumption>")
+POWER_WINDOWS = {"stat-15-min": "15m", "stat-2-hours": "2h",
+                 "stat-24-hours": "24h"}
 
 # Values outside these ranges are placeholders (for example SNR 254 or -32768).
 LIMITS = {
@@ -204,6 +213,49 @@ def parse_nat(root):
     return out
 
 
+def row_time(row):
+    """Router-local time of a history row as seconds, as if it were UTC."""
+    try:
+        return calendar.timegm(time.strptime(
+            f"{row['date']} {row['rtc']}", "%Y-%m-%d %H:%M:%S"))
+    except (KeyError, ValueError):
+        return None
+
+
+def parse_power(root, now=None):
+    """Min, max and average power of the last finished OneOS history interval.
+
+    The newest row of each table is the interval still running; it is stamped
+    with the router's clock, which gives the router's offset from UTC. The row
+    before it is the last finished interval: it is returned with its own end
+    time as the sample timestamp (milliseconds), so a chart shows each
+    average at the moment its interval ended. Values are in watts."""
+    now = time.time() if now is None else now
+    out = []
+    for converter in entries(root, "powerconverters"):
+        name = values(converter).get("hs_pwrname", "")
+        for table in converter:
+            window = POWER_WINDOWS.get(values(table).get("hist_name"))
+            if local(table) != "history_tables" or window is None:
+                continue
+            rows = sorted(((row_time(values(r)), values(r))
+                           for r in table if local(r) == "history_rows"
+                           and row_time(values(r)) is not None),
+                          key=lambda item: item[0])
+            if len(rows) < 2:
+                continue
+            offset = round((rows[-1][0] - now) / 900) * 900
+            ended, finished = rows[-2]
+            labels = {"input": name, "window": window}
+            for stat, leaf in (("min", "powerPIN_min"), ("max", "powerPIN_max"),
+                               ("avg", "powerPIN_avg")):
+                value = number(finished.get(leaf))
+                if value is not None:
+                    out.append(("oneos_power_watt", dict(labels, stat=stat),
+                                value / 1000.0, int((ended - offset) * 1000)))
+    return out
+
+
 def parse_reply(root, controller):
     """All metrics from the reply to the <get> request."""
     out = []
@@ -272,7 +324,7 @@ def read_wifi():
 def render(metrics):
     """Prometheus text exposition format."""
     lines = []
-    for name, labels, value in metrics:
+    for name, labels, value, *stamp in metrics:
         if labels:
             inner = ",".join(
                 '{}="{}"'.format(k, str(v).replace("\\", "\\\\")
@@ -280,7 +332,7 @@ def render(metrics):
                 for k, v in labels.items())
             name = f"{name}{{{inner}}}"
         text = str(int(value)) if float(value).is_integer() else repr(float(value))
-        lines.append(f"{name} {text}")
+        lines.append(f"{name} {text}" + (f" {stamp[0]}" if stamp else ""))
     return "\n".join(lines) + "\n"
 
 
@@ -393,6 +445,7 @@ class Collector:
         self.interval = interval
         self.lock = threading.Lock()
         self.metrics = []
+        self.power = []
         self.wifi = []
         self.last_success = 0.0
         self.duration = 0.0
@@ -413,8 +466,16 @@ class Collector:
             print("reply lacks radio or WAN data; found: "
                   + (", ".join(sorted(names)) or "nothing (check the user's "
                      "read access)"), flush=True)
+        try:
+            power = parse_power(self.session.get(POWER_FILTER))
+        except ConnectionError as error:
+            # Only a refusal of this request is tolerated (statistics off).
+            if not str(error).startswith("router returned an error"):
+                raise
+            power = []
         with self.lock:
             self.metrics = metrics
+            self.power = power
             self.duration = time.monotonic() - started
             if complete:
                 self.last_success = time.time()
@@ -432,6 +493,7 @@ class Collector:
                 self.session.close()
                 with self.lock:
                     self.metrics = []
+                    self.power = []
                 # Back off so a refused key does not hammer the router.
                 delay = min(max(delay * 2, self.interval), 600)
             time.sleep(max(1.0, delay - (time.monotonic() - started)))
@@ -445,7 +507,8 @@ class Collector:
                       ("mru_poll_duration_seconds", {}, round(self.duration, 3)),
                       ("mru_last_success_timestamp_seconds", {},
                        int(self.last_success))]
-            return render(status + (self.metrics if fresh else []) + self.wifi)
+            return render(status + (self.metrics + self.power if fresh else [])
+                          + self.wifi)
 
 
 def ensure_key(path):
