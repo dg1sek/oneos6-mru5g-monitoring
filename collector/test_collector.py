@@ -116,6 +116,32 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(lookup(m, "wan_transmit_bytes_total"), [909561439.0])
         self.assertEqual(lookup(m, "wan_receive_errors_total"), [3.0])
 
+    def reconnect_metrics(self, state, uptime):
+        """The fixture with the data context in the given state, as seen during a reconnect."""
+        xml = REPLY.replace("<ctx_ipv4OperState>up</ctx_ipv4OperState>",
+                            f"<ctx_ipv4OperState>{state}</ctx_ipv4OperState>")
+        xml = xml.replace("<ctx_ipv4Uptime>39673</ctx_ipv4Uptime>",
+                          f"<ctx_ipv4Uptime>{uptime}</ctx_ipv4Uptime>")
+        return collector.parse_reply(ET.fromstring(xml), "0")
+
+    def test_wan_counters_skipped_while_context_is_down(self):
+        m = self.reconnect_metrics("down", 0)
+        self.assertEqual(lookup(m, "wan_up", interface="TenGigE 1/0.1"), [0])
+        self.assertEqual(lookup(m, "wan_receive_bytes_total"), [])
+        self.assertEqual(lookup(m, "wan_transmit_bytes_total"), [])
+        self.assertEqual(lookup(m, "wan_receive_errors_total"), [])
+
+    def test_wan_counters_skipped_with_stale_values_right_after_reconnect(self):
+        # Up again, but the router still reports the old counters and an uptime of 0.
+        m = self.reconnect_metrics("up", 0)
+        self.assertEqual(lookup(m, "wan_up", interface="TenGigE 1/0.1"), [1])
+        self.assertEqual(lookup(m, "wan_connection_uptime_seconds"), [0.0])
+        self.assertEqual(lookup(m, "wan_receive_bytes_total"), [])
+
+    def test_wan_counters_published_once_uptime_has_started(self):
+        m = self.reconnect_metrics("up", 8)
+        self.assertEqual(lookup(m, "wan_receive_bytes_total"), [11590576895.0])
+
     def test_nat(self):
         m = self.metrics
         self.assertEqual(lookup(m, "nat_sessions_active"), [114.0])

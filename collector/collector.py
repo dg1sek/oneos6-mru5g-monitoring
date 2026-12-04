@@ -178,6 +178,14 @@ def parse_context(root, controller):
         up = "up" in (context.get("ctx_ipv4OperState"),
                       context.get("ctx_ipv6OperState"))
         out.append(("wan_up", labels, int(up)))
+        # When the data context reconnects the router first reports the link down with
+        # all counters 0, then up with the OLD counters and an uptime of 0, and only then
+        # the fresh counters. Rate and increase queries count the jump 0 -> old value as
+        # real traffic (1.8 GB in one step on 2026-12-03 09:09 UTC). Publish the counters
+        # only while the context is up and its uptime has started, so that a reconnect
+        # leaves a gap and one clean counter reset.
+        uptime = number(context.get("ctx_ipv4Uptime"))
+        settled = up and (uptime is None or uptime > 0)
         for metric, leaf in (
                 ("wan_receive_bytes_total", "ctx_RxBytesOk"),
                 ("wan_transmit_bytes_total", "ctx_TxBytesOk"),
@@ -188,7 +196,8 @@ def parse_context(root, controller):
                 ("wan_receive_overflows_total", "ctx_RxPacketsOverflow"),
                 ("wan_transmit_overflows_total", "ctx_TxPacketsOverflow"),
                 ("wan_connection_uptime_seconds", "ctx_ipv4Uptime")):
-            add(out, metric, labels, context.get(leaf))
+            if settled or leaf == "ctx_ipv4Uptime":
+                add(out, metric, labels, context.get(leaf))
     return out
 
 

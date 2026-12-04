@@ -4,7 +4,7 @@
 
 services:
   collector:
-    image: dg1sek/dg1sek:mru5g-collector-0.5.0
+    image: dg1sek/dg1sek:mru5g-collector-0.5.1
     container_name: mru5g-collector
     network_mode: host
     restart: unless-stopped
